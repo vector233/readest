@@ -2801,5 +2801,13 @@
   "Add {{voice}} to favorites": "將 {{voice}} 加入我的最愛",
   "Remove from favorites": "從我的最愛移除",
   "Add to favorites": "加入我的最愛",
-  "Favorites": "我的最愛"
+  "Favorites": "我的最愛",
+  "Search Z-Library": "搜尋 Z-Library",
+  "Add to bookshelf": "加入書架",
+  "This edition has no direct download. Check its book page.": "此版本沒有可直接下載的檔案，可前往書籍詳細資料頁查看。",
+  "Title, author or ISBN": "書名、作者或 ISBN",
+  "Read now": "開始閱讀",
+  "View on Z-Library": "前往書站查看",
+  "Open Z-Library": "開啟 Z-Library",
+  "No matches": "找不到符合的書籍"
 }

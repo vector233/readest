@@ -277,7 +277,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   );
   const [showFeeds, setShowFeeds] = useState(false);
   const [showAddFeed, setShowAddFeed] = useState(false);
-  const [showDiscovery, setShowDiscovery] = useState(false);
+  const [discovery, setDiscovery] = useState<{ query?: string } | null>(null);
+  const openDiscovery = appService?.isAndroidApp ? () => setDiscovery({}) : undefined;
+  const searchCatalog = appService?.isAndroidApp
+    ? (query: string) => setDiscovery({ query })
+    : undefined;
   const [showPersonalUpdate, setShowPersonalUpdate] = useState(false);
   const openPersonalUpdate =
     appService?.isAndroidApp && process.env['NEXT_PUBLIC_PERSONAL_ANDROID_UPDATE']
@@ -2014,7 +2018,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onImportBookFromNovelUrl={
             isTauriAppPlatform() ? () => setShowImportNovel(true) : undefined
           }
-          onOpenDiscovery={appService?.isAndroidApp ? () => setShowDiscovery(true) : undefined}
+          onOpenDiscovery={openDiscovery}
+          onSearchCatalog={searchCatalog}
           onAppUpdate={openPersonalUpdate}
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
@@ -2129,6 +2134,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               booksTransferProgress={booksTransferProgress}
               handlePushLibrary={pushLibrary}
               onSearchContents={() => handleSearchTargetChange('text')}
+              onSearchCatalog={searchCatalog}
               onSearchProgress={setLibrarySearchProgress}
               contentSearch={
                 librarySearchTarget === 'text'
@@ -2152,7 +2158,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onImportBookFromNovelUrl={
             isTauriAppPlatform() ? () => setShowImportNovel(true) : undefined
           }
-          onOpenDiscovery={appService?.isAndroidApp ? () => setShowDiscovery(true) : undefined}
+          onOpenDiscovery={openDiscovery}
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
         />
@@ -2258,8 +2264,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           }}
         />
       )}
-      {showDiscovery && (
-        <BookDiscoveryDialog onClose={() => setShowDiscovery(false)} onClip={handleClipWebPage} />
+      {discovery && (
+        <BookDiscoveryDialog
+          initialQuery={discovery.query}
+          onClose={() => setDiscovery(null)}
+          onClip={handleClipWebPage}
+        />
       )}
       <WebSourcesDialog
         isOpen={showWebSources}

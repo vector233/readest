@@ -41,6 +41,7 @@ interface LibraryHeaderProps {
   onImportFromWebBrowser?: () => void;
   onImportBookFromNovelUrl?: () => void;
   onOpenDiscovery?: () => void;
+  onSearchCatalog?: (query: string) => void;
   onAppUpdate?: () => void;
   onOpenCatalogManager: () => void;
   onOpenFeeds: () => void;
@@ -66,6 +67,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   onImportFromWebBrowser,
   onImportBookFromNovelUrl,
   onOpenDiscovery,
+  onSearchCatalog,
   onAppUpdate,
   onOpenCatalogManager,
   onOpenFeeds,
@@ -104,6 +106,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
     term.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()),
   );
   const showHistory = historyOpen && matchingHistory.length > 0;
+  const showCatalog = historyOpen && searchTarget === 'books' && !!onSearchCatalog;
 
   const openHistory = () => {
     setSearchHistory(loadLibrarySearchHistory(searchTarget));
@@ -208,7 +211,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
               value={searchQuery}
               autoComplete='off'
               aria-label={searchTarget === 'text' ? _('Full Text Search') : _('Search Books')}
-              aria-controls={showHistory ? historyId : undefined}
+              aria-controls={showHistory || showCatalog ? historyId : undefined}
               onFocus={openHistory}
               onClick={openHistory}
               onKeyDown={(event) => {
@@ -218,9 +221,11 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                   applySearch(searchQuery);
                 } else if (event.key === 'ArrowDown') {
                   event.preventDefault();
-                  if (showHistory) {
+                  if (showHistory || showCatalog) {
                     historyRef.current
-                      ?.querySelector<HTMLButtonElement>('[data-history-term]')
+                      ?.querySelector<HTMLButtonElement>(
+                        'button[data-search-catalog], [data-history-term]',
+                      )
                       ?.focus();
                   } else {
                     openHistory();
@@ -337,70 +342,88 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
               </>
             )}
           </div>
-          {showHistory && (
+          {(showHistory || showCatalog) && (
             <div
               ref={historyRef}
               id={historyId}
               role='region'
-              aria-label={_('Search history')}
+              aria-label={showCatalog ? _('Search Options') : _('Search history')}
               className='settings-content absolute start-4 end-0 top-full z-20 mt-2'
             >
               <BoxedList cardClassName='rounded-lg' innerClassName='ps-0!'>
-                <div className='flex min-h-11 items-center justify-between gap-2 px-3'>
-                  <SettingLabel>{_('Search history')}</SettingLabel>
+                {showCatalog && (
                   <button
                     type='button'
-                    aria-label={_('Clear search history')}
-                    className='focus-visible:ring-base-content/15 min-h-11 shrink-0 rounded-md px-2 text-[0.85em] focus-visible:outline-hidden focus-visible:ring-2'
+                    data-search-catalog
+                    className='hover:bg-base-200 flex min-h-11 w-full items-center gap-3 px-3 text-start'
                     onClick={() => {
-                      if (searchTarget === 'books') onSearchQueryApply(searchQuery);
-                      clearLibrarySearchHistory(searchTarget);
-                      setSearchHistory([]);
-                      searchInputRef.current?.focus();
+                      setHistoryOpen(false);
+                      onSearchCatalog(searchQuery.trim());
                     }}
                   >
-                    {_('Clear All')}
+                    <FaSearch aria-hidden='true' className='size-4 shrink-0' />
+                    {_('Search Z-Library')}
                   </button>
-                </div>
-                <ul className='max-h-[min(20rem,50dvh)] overflow-y-auto py-1'>
-                  {matchingHistory.map((term) => (
-                    <li key={term} className='flex min-h-11 items-center gap-1 px-1'>
+                )}
+                {showHistory && (
+                  <>
+                    <div className='flex min-h-11 items-center justify-between gap-2 px-3'>
+                      <SettingLabel>{_('Search history')}</SettingLabel>
                       <button
                         type='button'
-                        data-history-term
-                        className='hover:bg-base-200 focus-visible:ring-base-content/15 flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-3 text-start transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2'
-                        onClick={() => applySearch(term)}
-                      >
-                        <MdHistory
-                          aria-hidden='true'
-                          className='text-base-content/60 h-5 w-5 shrink-0'
-                        />
-                        <span className='truncate' dir='auto'>
-                          {term}
-                        </span>
-                      </button>
-                      <button
-                        type='button'
-                        aria-label={_('Remove {{term}} from search history', { term })}
-                        title={_('Remove from history')}
-                        className='btn btn-ghost btn-circle h-11 min-h-11 w-11 shrink-0 p-0 focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2'
+                        aria-label={_('Clear search history')}
+                        className='focus-visible:ring-base-content/15 min-h-11 shrink-0 rounded-md px-2 text-[0.85em] focus-visible:outline-hidden focus-visible:ring-2'
                         onClick={() => {
                           if (searchTarget === 'books') onSearchQueryApply(searchQuery);
-                          removeLibrarySearchHistory(term, searchTarget);
-                          setSearchHistory(loadLibrarySearchHistory(searchTarget));
+                          clearLibrarySearchHistory(searchTarget);
+                          setSearchHistory([]);
                           searchInputRef.current?.focus();
                         }}
                       >
-                        <MdClose aria-hidden='true' className='h-4 w-4' />
+                        {_('Clear All')}
                       </button>
-                    </li>
-                  ))}
-                </ul>
-                {searchTarget === 'books' && (
-                  <p className='text-base-content/65 px-3 py-2 text-[0.85em]'>
-                    {_('Search by field:')}{' '}
-                    <code dir='ltr'>author:tolkien or tag:"science fiction"</code>
-                  </p>
+                    </div>
+                    <ul className='max-h-[min(20rem,50dvh)] overflow-y-auto py-1'>
+                      {matchingHistory.map((term) => (
+                        <li key={term} className='flex min-h-11 items-center gap-1 px-1'>
+                          <button
+                            type='button'
+                            data-history-term
+                            className='hover:bg-base-200 focus-visible:ring-base-content/15 flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-3 text-start transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2'
+                            onClick={() => applySearch(term)}
+                          >
+                            <MdHistory
+                              aria-hidden='true'
+                              className='text-base-content/60 h-5 w-5 shrink-0'
+                            />
+                            <span className='truncate' dir='auto'>
+                              {term}
+                            </span>
+                          </button>
+                          <button
+                            type='button'
+                            aria-label={_('Remove {{term}} from search history', { term })}
+                            title={_('Remove from history')}
+                            className='btn btn-ghost btn-circle h-11 min-h-11 w-11 shrink-0 p-0 focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2'
+                            onClick={() => {
+                              if (searchTarget === 'books') onSearchQueryApply(searchQuery);
+                              removeLibrarySearchHistory(term, searchTarget);
+                              setSearchHistory(loadLibrarySearchHistory(searchTarget));
+                              searchInputRef.current?.focus();
+                            }}
+                          >
+                            <MdClose aria-hidden='true' className='h-4 w-4' />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {searchTarget === 'books' && (
+                      <p className='text-base-content/65 px-3 py-2 text-[0.85em]'>
+                        {_('Search by field:')}{' '}
+                        <code dir='ltr'>author:tolkien or tag:"science fiction"</code>
+                      </p>
+                    )}
+                  </>
                 )}
               </BoxedList>
             </div>

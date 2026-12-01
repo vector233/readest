@@ -124,10 +124,14 @@ export function decodeShelf(input: unknown): ShelfBook[] {
   return books;
 }
 
+export function editionKey(book: CatalogBook): string {
+  return /\/book\/(\d+)\/[^/]+/u.exec(book.url)?.[1] || book.url;
+}
+
 export function mergeEditions(first: CatalogBook[], other: CatalogBook[]) {
   const found = new Map<string, CatalogBook>();
   for (const book of [...first, ...other]) {
-    const key = /\/book\/(\d+)\/[^/]+/u.exec(book.url)?.[1] || book.url;
+    const key = editionKey(book);
     const previous = found.get(key);
     if (!previous || (!previous.isbn && book.isbn)) found.set(key, book);
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { BaseDirectory, readTextFile, remove } from '@tauri-apps/plugin-fs';
 import { useRouter } from 'next/navigation';
 import Dialog from '@/components/Dialog';
@@ -13,6 +13,7 @@ import {
   chooseEdition,
   decodeShelf,
   decodeCatalogBooks,
+  editionKey,
   editionPreference,
   reviewEditions,
   sameBook,
@@ -39,7 +40,11 @@ import {
 
 const storageKey = 'readest-personal-shelf-progress-v1';
 type Tab = 'search' | 'popular' | 'shelf';
-type Props = { onClose: () => void; onClip: (page: WebBrowserPage) => Promise<void> };
+type Props = {
+  initialQuery?: string;
+  onClose: () => void;
+  onClip: (page: WebBrowserPage) => Promise<void>;
+};
 const button = 'btn btn-sm min-h-10';
 const linkButton = 'text-primary min-h-10 px-2 text-start text-sm underline';
 
@@ -52,17 +57,31 @@ function readProgress(): SyncProgress {
   }
 }
 
-export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
+export default function BookDiscoveryDialog({ initialQuery, onClose, onClip }: Props) {
   const _ = useTranslation();
   const router = useRouter();
   const { appService, envConfig } = useEnv();
-  const [tab, setTab] = useState<Tab>('shelf');
+  const searchOnly = initialQuery !== undefined;
+  const [tab, setTab] = useState<Tab>(searchOnly ? 'search' : 'shelf');
   const [shelf, setShelf] = useState<ShelfBook[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [progress, setProgress] = useState<SyncProgress>(readProgress);
   const records = useRef(progress);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<CatalogBook[]>();
+  const [query, setQuery] = useState(initialQuery ?? '');
+  const localBooks = useLibraryStore((state) => state.visibleLibrary);
+  const importedEditions = useMemo(() => {
+    const available = new Set(
+      localBooks.filter((b) => b.downloadedAt || b.filePath).map((b) => b.hash),
+    );
+    const editions = new Map<string, string>();
+    for (const row of Object.values(progress)) {
+      if (row.selected && row.hash && available.has(row.hash)) {
+        editions.set(editionKey(row.selected), row.hash);
+      }
+    }
+    return editions;
+  }, [localBooks, progress]);
+  const [results, setResults] = useState<{ term: string; books: CatalogBook[] }>();
   const [popular, setPopular] = useState<CatalogBook[]>();
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState(false);
@@ -71,7 +90,7 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
   const [failedPage, setFailedPage] = useState('');
   const [expanded, setExpanded] = useState('');
   const [filter, setFilter] = useState<'all' | 'unresolved' | ShelfStatus>('all');
-  const active = useRef(false);
+  const active = useRef<'sync' | 'import' | null>(null);
   const stop = useRef(false);
   const mounted = useRef(true);
   const request = useRef<AbortController | null>(null);
@@ -86,29 +105,30 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
 
   useEffect(() => {
     mounted.current = true;
-    void readTextFile('files/personal-shelf.json', { baseDir: BaseDirectory.AppData })
-      .then((raw) => {
-        if (!mounted.current) return;
-        const seed = JSON.parse(raw);
-        const owned = decodeShelf(seed);
-        setShelf(owned);
-        const initialPopular = decodeCatalogBooks(seed.popular).filter(
-          (b) => !owned.some((s) => sameBook(s, b)),
-        );
-        if (initialPopular.length) setPopular(initialPopular.slice(0, 30));
-      })
-      .catch(() => {
-        if (mounted.current) setTab('search');
-      })
-      .finally(() => {
-        if (mounted.current) setLoaded(true);
-      });
+    if (!searchOnly)
+      void readTextFile('files/personal-shelf.json', { baseDir: BaseDirectory.AppData })
+        .then((raw) => {
+          if (!mounted.current) return;
+          const seed = JSON.parse(raw);
+          const owned = decodeShelf(seed);
+          setShelf(owned);
+          const initialPopular = decodeCatalogBooks(seed.popular).filter(
+            (b) => !owned.some((s) => sameBook(s, b)),
+          );
+          if (initialPopular.length) setPopular(initialPopular.slice(0, 30));
+        })
+        .catch(() => {
+          if (mounted.current) setTab('search');
+        })
+        .finally(() => {
+          if (mounted.current) setLoaded(true);
+        });
     return () => {
       mounted.current = false;
       stop.current = true;
       request.current?.abort();
     };
-  }, []);
+  }, [searchOnly]);
 
   const save = (id: string, record: ShelfProgress) => {
     const next = { ...records.current, [id]: record };
@@ -122,7 +142,7 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
       if (!mounted.current) return;
       const text = String(error);
       const status = /Catalog HTTP (\d{3})\b/.exec(text)?.[1];
-      let reason = _('The request failed.');
+      let reason = book?.stage === _('Importing') ? _('Import failed') : _('The request failed.');
       if (status === '429') reason = _('The site limit was reached. Resume later.');
       else if (status) reason = _('The site returned HTTP {{status}}.', { status });
       else if (text.includes('Catalog access required'))
@@ -175,7 +195,7 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
       if (!controller.signal.aborted) {
         if (mode === 'popular')
           setPopular(books.filter((b) => !shelf.some((owned) => sameBook(owned, b))).slice(0, 30));
-        else setResults(books);
+        else setResults({ term: term.trim(), books });
       }
     } catch (err) {
       if (!controller.signal.aborted) showError(err);
@@ -184,9 +204,66 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
     }
   };
 
+  const searchOnOpen = useEffectEvent((term: string) => void lookup('search', term));
+  useEffect(() => {
+    if (!initialQuery?.trim()) return;
+    const timer = window.setTimeout(() => searchOnOpen(initialQuery), 0);
+    return () => window.clearTimeout(timer);
+  }, [initialQuery]);
+
+  const importEdition = async (edition: CatalogBook, onStage: (stage: string) => void) => {
+    if (!appService) throw new Error('Import failed');
+    onStage(_('Opening book details'));
+    const path = await downloadEdition(edition, () => onStage(_('Downloading book')));
+    if (!path) return;
+    try {
+      onStage(_('Importing'));
+      const library = useLibraryStore.getState();
+      const book = await appService.importBook(path, library.library);
+      if (!book) throw new Error('Import failed');
+      if (!book.title || /^catalog-[0-9a-f-]{36}(?:\.\w+)?$/i.test(book.title))
+        book.title = edition.title;
+      if (!book.author) book.author = edition.author;
+      await library.updateBooks(envConfig, [book]);
+      return book.hash;
+    } finally {
+      await remove(path).catch(() => {});
+    }
+  };
+
+  const addResult = async (edition: CatalogBook) => {
+    if (!appService || busy || active.current) return;
+    active.current = 'import';
+    setBusy(true);
+    setCurrent(edition.url);
+    setFailedPage('');
+    let stage = '';
+    try {
+      const hash = await importEdition(edition, (next) => {
+        stage = next;
+        if (mounted.current) setMessage([edition.title, stage].join(' · '));
+      });
+      if (hash) {
+        save('zlibrary:' + editionKey(edition), { selected: edition, hash });
+        if (mounted.current) setMessage([edition.title, _('Added to library')].join(' · '));
+      } else if (mounted.current) {
+        setMessage(_('This edition has no direct download. Check its book page.'));
+        setFailedPage(edition.url);
+      }
+    } catch (err) {
+      showError(err, { ...edition, stage });
+    } finally {
+      active.current = null;
+      if (mounted.current) {
+        setBusy(false);
+        setCurrent('');
+      }
+    }
+  };
+
   const start = async (books: ShelfBook[], { refresh = false, matchOnly = false } = {}) => {
     if (!appService || busy || active.current) return;
-    active.current = true;
+    active.current = 'sync';
     stop.current = false;
     setRunning(true);
     setMessage('');
@@ -215,31 +292,10 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
           if (context) context.url = searchUrl(query);
           return searchCatalog(query);
         },
-        add: async (edition) => {
-          const entry = {
-            title: edition.title,
-            url: edition.url,
-            stage: _('Opening book details'),
-          };
-          context = entry;
-          const path = await downloadEdition(edition, () => {
-            entry.stage = _('Downloading book');
-          });
-          if (!path) return;
-          try {
-            entry.stage = _('Importing');
-            const library = useLibraryStore.getState();
-            const book = await appService.importBook(path, library.library);
-            if (!book) throw new Error('Import failed');
-            if (!book.title || /^catalog-[0-9a-f-]{36}(?:\.\w+)?$/i.test(book.title))
-              book.title = edition.title;
-            if (!book.author) book.author = edition.author;
-            await library.updateBooks(envConfig, [book]);
-            return book.hash;
-          } finally {
-            await remove(path).catch(() => {});
-          }
-        },
+        add: (edition) =>
+          importEdition(edition, (stage) => {
+            context = { title: edition.title, url: edition.url, stage };
+          }),
         stopping: () => stop.current,
         current: (book) => {
           context = { title: book.title, url: searchUrl(book.title), stage: _('Search') };
@@ -257,7 +313,7 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
     } catch (err) {
       showError(err, context);
     } finally {
-      active.current = false;
+      active.current = null;
       if (mounted.current) {
         setRunning(false);
         setCurrent('');
@@ -266,10 +322,15 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
   };
 
   const close = () => {
-    if (active.current) {
+    if (active.current === 'import') return;
+    if (active.current === 'sync') {
       stop.current = true;
       setMessage(_('Finishing the current book…'));
     } else onClose();
+  };
+  const read = (hash: string) => {
+    onClose();
+    navigateToReader(router, [hash]);
   };
   const { counts, statuses } = useMemo(() => {
     const counts: Partial<Record<ShelfStatus, number>> = {};
@@ -286,24 +347,51 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
     const status = statuses.get(b.id)!;
     return filter === 'all' || (filter === 'unresolved' ? needsMatch(status) : status === filter);
   });
-  const catalogList = tab === 'search' ? results : popular;
+  const searchResults = results?.term === query.trim() ? results.books : undefined;
+  const catalogList = tab === 'search' ? searchResults : popular;
   const remoteList = (items: CatalogBook[], select?: (book: CatalogBook) => void) => (
     <ul className='divide-base-200 divide-y'>
-      {items.map((book) => (
-        <li key={book.url}>
-          <button
-            type='button'
-            disabled={busy || running}
-            className='hover:bg-base-200 w-full rounded px-2 py-2 text-start'
-            onClick={() => (select ? select(book) : void browse(book.url))}
-          >
-            <span className='block font-medium'>{book.title}</span>
-            <span className='text-base-content/65 text-sm'>
-              {[book.author, book.format.toUpperCase()].filter(Boolean).join(' · ')}
-            </span>
-          </button>
-        </li>
-      ))}
+      {items.map((book) => {
+        const hash = importedEditions.get(editionKey(book));
+        const canImport = editionPreference.includes(book.format);
+        return (
+          <li key={book.url} className='flex items-center gap-2 py-1'>
+            <button
+              type='button'
+              disabled={busy || running}
+              className='hover:bg-base-200 min-w-0 flex-1 rounded px-2 py-2 text-start'
+              onClick={() => (select ? select(book) : void browse(book.url))}
+            >
+              <span className='block break-words font-medium' dir='auto'>
+                {book.title}
+              </span>
+              <span className='text-base-content/65 text-sm'>
+                {[book.author, book.format.toUpperCase()].filter(Boolean).join(' · ')}
+              </span>
+            </button>
+            {!select && tab === 'search' && (
+              <button
+                type='button'
+                className={button + ' eink-bordered shrink-0'}
+                disabled={busy || running}
+                onClick={() => {
+                  if (hash) read(hash);
+                  else if (canImport) void addResult(book);
+                  else void browse(book.url);
+                }}
+              >
+                {busy && current === book.url
+                  ? _('Importing')
+                  : hash
+                    ? _('Read now')
+                    : canImport
+                      ? _('Add to bookshelf')
+                      : _('Details')}
+              </button>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 
@@ -311,33 +399,36 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
     <Dialog
       isOpen
       onClose={close}
-      title={_('Book discovery')}
+      title={searchOnly ? _('Search Z-Library') : _('Book discovery')}
+      dismissible={!(busy && current)}
       boxClassName='sm:max-w-xl! sm:max-h-[85vh]!'
     >
       <div className='flex flex-col gap-3 pb-5'>
-        <div className='tabs tabs-box flex flex-wrap' aria-label={_('Book discovery')}>
-          {(['shelf', 'search', 'popular'] as const).map((value) => (
-            <button
-              type='button'
-              key={value}
-              className={'tab flex-1 ' + (tab === value ? 'tab-active' : '')}
-              aria-pressed={value === tab}
-              disabled={running || busy}
-              onClick={() => {
-                setTab(value);
-                setMessage('');
-                setFailedPage('');
-                if (value === 'popular' && !popular) void lookup('popular');
-              }}
-            >
-              {value === 'shelf'
-                ? _('WeRead shelf')
-                : value === 'popular'
-                  ? _('Recommendations')
-                  : _('Search')}
-            </button>
-          ))}
-        </div>
+        {!searchOnly && (
+          <div className='tabs tabs-box flex flex-wrap' aria-label={_('Book discovery')}>
+            {(['shelf', 'search', 'popular'] as const).map((value) => (
+              <button
+                type='button'
+                key={value}
+                className={'tab flex-1 ' + (tab === value ? 'tab-active' : '')}
+                aria-pressed={value === tab}
+                disabled={running || busy}
+                onClick={() => {
+                  setTab(value);
+                  setMessage('');
+                  setFailedPage('');
+                  if (value === 'popular' && !popular) void lookup('popular');
+                }}
+              >
+                {value === 'shelf'
+                  ? _('WeRead shelf')
+                  : value === 'popular'
+                    ? _('Recommendations')
+                    : _('Search')}
+              </button>
+            ))}
+          </div>
+        )}
         {tab === 'shelf' && (
           <>
             {loaded && shelf.length === 0 && <p>{_('This build has no preloaded shelf.')}</p>}
@@ -400,6 +491,8 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
             className='flex items-center gap-2'
             onSubmit={(e) => {
               e.preventDefault();
+              if (busy || !query.trim()) return;
+              e.currentTarget.querySelector('input')?.blur();
               void lookup('search', query);
             }}
           >
@@ -407,7 +500,10 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
               type='search'
               aria-label={_('Title, author or ISBN')}
               placeholder={_('Title, author or ISBN')}
-              className='input input-bordered min-w-0 flex-1'
+              className='input input-bordered eink-bordered min-w-0 flex-1'
+              enterKeyHint='search'
+              autoFocus={searchOnly && !initialQuery}
+              disabled={busy && !!current}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -480,10 +576,7 @@ export default function BookDiscoveryDialog({ onClose, onClip }: Props) {
                         <button
                           type='button'
                           className={linkButton}
-                          onClick={() => {
-                            onClose();
-                            navigateToReader(router, [row.hash!]);
-                          }}
+                          onClick={() => read(row.hash!)}
                         >
                           {_('Read now')}
                         </button>

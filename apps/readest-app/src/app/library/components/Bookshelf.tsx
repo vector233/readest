@@ -1,7 +1,7 @@
 import LibraryEmptyState from './LibraryEmptyState';
 import LibraryImportButton from './LibraryImportButton';
 import clsx from 'clsx';
-import { MdManageSearch } from 'react-icons/md';
+import { MdManageSearch, MdSearch } from 'react-icons/md';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PiPlus } from 'react-icons/pi';
@@ -118,10 +118,17 @@ interface BookshelfProps {
   booksTransferProgress: { [key: string]: number };
   contentSearch: ContentSearchRequest | null;
   onSearchContents: () => void;
+  onSearchCatalog?: (query: string) => void;
   onSearchProgress?: (value: number | null) => void;
 }
 
 const DEFAULT_FOOTER_HEIGHT = 34;
+const searchAction = clsx(
+  'eink-bordered border-base-200 bg-base-100 hover:border-base-300 hover:bg-base-300/40',
+  'text-base-content/80 hover:text-base-content not-eink:transition-colors',
+  'flex min-h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium duration-150',
+  'focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2',
+);
 
 const Bookshelf: React.FC<BookshelfProps> = ({
   libraryBooks,
@@ -142,6 +149,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   booksTransferProgress,
   contentSearch,
   onSearchContents,
+  onSearchCatalog,
   onSearchProgress,
 }) => {
   const _ = useTranslation();
@@ -1244,17 +1252,18 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       className='bookshelf flex min-h-0 grow flex-col focus:outline-hidden'
     >
       {!contentSearch?.query.trim() && queryTerm && (
-        <div className='flex shrink-0 justify-center px-4 pb-2'>
-          <button
-            type='button'
-            onClick={onSearchContents}
-            className={clsx(
-              'eink-bordered border-base-200 bg-base-100 hover:border-base-300 hover:bg-base-300/40',
-              'text-base-content/80 hover:text-base-content not-eink:transition-colors',
-              'flex h-9 items-center gap-2 rounded-lg border px-4 text-sm font-medium duration-150',
-              'focus-visible:ring-base-content/15 focus-visible:outline-hidden focus-visible:ring-2',
-            )}
-          >
+        <div className='flex shrink-0 flex-wrap justify-center gap-2 px-4 pb-2'>
+          {onSearchCatalog && (
+            <button
+              type='button'
+              className={searchAction}
+              onClick={() => onSearchCatalog(queryTerm)}
+            >
+              <MdSearch aria-hidden='true' className='h-5 w-5' />
+              {_('Search Z-Library')}
+            </button>
+          )}
+          <button type='button' onClick={onSearchContents} className={searchAction}>
             <MdManageSearch aria-hidden='true' className='h-5 w-5' />
             {_('Search in book contents')}
           </button>

@@ -34,7 +34,13 @@ vi.mock('@/app/library/components/ViewMenu', () => ({ default: () => null }));
 
 const apply = vi.fn();
 const noop = () => {};
-const Header = ({ target = 'books' }: { target?: LibrarySearchTarget }) => {
+const Header = ({
+  target = 'books',
+  onSearchCatalog,
+}: {
+  target?: LibrarySearchTarget;
+  onSearchCatalog?: (query: string) => void;
+}) => {
   const [query, setQuery] = useState('');
   const [searchTarget, setSearchTarget] = useState(target);
   return (
@@ -44,6 +50,7 @@ const Header = ({ target = 'books' }: { target?: LibrarySearchTarget }) => {
       onPullLibrary={noop}
       onImportBooksFromFiles={noop}
       onOpenCatalogManager={noop}
+      onSearchCatalog={onSearchCatalog}
       onOpenFeeds={noop}
       onToggleSelectMode={noop}
       onSelectAll={noop}
@@ -69,6 +76,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('library search history dropdown', () => {
+  it('offers Z-Library even without history and sends the current input only when chosen', () => {
+    const searchCatalog = vi.fn();
+    render(<Header onSearchCatalog={searchCatalog} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    expect(screen.getByRole('button', { name: 'Search Z-Library' })).toBeTruthy();
+    fireEvent.change(input, { target: { value: '  Alice  ' } });
+    expect(searchCatalog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Search Z-Library' }));
+    expect(searchCatalog).toHaveBeenCalledExactlyOnceWith('Alice');
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Search Z-Library' })).toBeNull();
+  });
+
   it('opens on focus, filters while typing, and immediately applies a selected search', () => {
     addLibrarySearchHistory('Dune', 'books');
     addLibrarySearchHistory('Earthsea', 'books');
