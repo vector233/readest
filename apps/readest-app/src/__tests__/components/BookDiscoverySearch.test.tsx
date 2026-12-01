@@ -59,6 +59,29 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('keeps a requested edition importable when an older shelf match only identifies the work', async () => {
+  useLibraryStore.getState().setLibrary([
+    {
+      ...localBook,
+      format: 'EPUB',
+      title: edition.title,
+      author: edition.author,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ]);
+  localStorage.setItem(
+    'readest-personal-shelf-progress-v1',
+    JSON.stringify({
+      'shelf-entry': { selected: other, hash: localBook.hash },
+    }),
+  );
+  show('Example');
+  const pdf = within((await screen.findAllByRole('listitem'))[1]!);
+  expect(pdf.getByRole('button', { name: 'Add to bookshelf' })).toBeTruthy();
+  expect(pdf.queryByRole('button', { name: 'Read now' })).toBeNull();
+});
+
 it('starts with a blank source without a request and hides old results when the input changes', async () => {
   show('');
   const input = screen.getByRole('searchbox');

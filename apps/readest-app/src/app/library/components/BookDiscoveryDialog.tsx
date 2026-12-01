@@ -69,18 +69,10 @@ export default function BookDiscoveryDialog({ initialQuery, onClose, onClip }: P
   const records = useRef(progress);
   const [query, setQuery] = useState(initialQuery ?? '');
   const localBooks = useLibraryStore((state) => state.visibleLibrary);
-  const importedEditions = useMemo(() => {
-    const available = new Set(
-      localBooks.filter((b) => b.downloadedAt || b.filePath).map((b) => b.hash),
-    );
-    const editions = new Map<string, string>();
-    for (const row of Object.values(progress)) {
-      if (row.selected && row.hash && available.has(row.hash)) {
-        editions.set(editionKey(row.selected), row.hash);
-      }
-    }
-    return editions;
-  }, [localBooks, progress]);
+  const localHashes = useMemo(
+    () => new Set(localBooks.filter((b) => b.downloadedAt || b.filePath).map((b) => b.hash)),
+    [localBooks],
+  );
   const [results, setResults] = useState<{ term: string; books: CatalogBook[] }>();
   const [popular, setPopular] = useState<CatalogBook[]>();
   const [busy, setBusy] = useState(false);
@@ -132,9 +124,9 @@ export default function BookDiscoveryDialog({ initialQuery, onClose, onClip }: P
 
   const save = (id: string, record: ShelfProgress) => {
     const next = { ...records.current, [id]: record };
-    localStorage.setItem(storageKey, JSON.stringify(next));
     records.current = next;
     if (mounted.current) setProgress(next);
+    localStorage.setItem(storageKey, JSON.stringify(next));
   };
 
   const showError = useCallback(
@@ -225,6 +217,13 @@ export default function BookDiscoveryDialog({ initialQuery, onClose, onClip }: P
         book.title = edition.title;
       if (!book.author) book.author = edition.author;
       await library.updateBooks(envConfig, [book]);
+      // A shelf match may reuse another edition of the same work. Record this association
+      // only after the selected file itself has been imported and saved.
+      try {
+        save('zlibrary:' + editionKey(edition), { hash: book.hash });
+      } catch {
+        // The book is on disk; its reading shortcut still works for this session.
+      }
       return book.hash;
     } finally {
       await remove(path).catch(() => {});
@@ -244,7 +243,6 @@ export default function BookDiscoveryDialog({ initialQuery, onClose, onClip }: P
         if (mounted.current) setMessage([edition.title, stage].join(' · '));
       });
       if (hash) {
-        save('zlibrary:' + editionKey(edition), { selected: edition, hash });
         if (mounted.current) setMessage([edition.title, _('Added to library')].join(' · '));
       } else if (mounted.current) {
         setMessage(_('This edition has no direct download. Check its book page.'));
@@ -352,7 +350,8 @@ export default function BookDiscoveryDialog({ initialQuery, onClose, onClip }: P
   const remoteList = (items: CatalogBook[], select?: (book: CatalogBook) => void) => (
     <ul className='divide-base-200 divide-y'>
       {items.map((book) => {
-        const hash = importedEditions.get(editionKey(book));
+        const importedHash = progress['zlibrary:' + editionKey(book)]?.hash;
+        const hash = importedHash && localHashes.has(importedHash) ? importedHash : undefined;
         const canImport = editionPreference.includes(book.format);
         return (
           <li key={book.url} className='flex items-center gap-2 py-1'>
